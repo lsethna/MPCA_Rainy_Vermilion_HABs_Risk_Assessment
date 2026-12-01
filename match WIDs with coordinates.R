@@ -17,7 +17,7 @@ wids <- read_excel("raw_data/Vermillion_RainyHW_lake WIDS.xlsx") %>%
   rename(dowlknum = dowknum...5)
 dplyr::glimpse(wids)
 
-data <- read.csv("raw_data/equis_lakebrowser_summary.csv") %>% select(!X) 
+data <- read.csv("summarized datasets/equis_lakebrowser_summary.csv") %>% select(!X) 
 glimpse(data)
 
 #get hucs for Rainy+Vermilion
@@ -46,10 +46,13 @@ vermilion_rainy_huc8 <- huc8 %>% filter(HUC8 %in% vermilion_rainy_huc_list)
 vermilion_rainy_features <- wids %>% left_join(data) %>% left_join(lakes)
 glimpse(vermilion_rainy_features)
 unique(vermilion_rainy_features$huc8)
+length(unique(vermilion_rainy_features$wid))
 #covert back to sf object
 vermilion_rainy_sf <- vermilion_rainy_features %>%
   st_as_sf() %>%
   filter(!st_is_empty(geometry))
+glimpse(vermilion_rainy_sf)
+length(unique(vermilion_rainy_sf$wid))
 
 # filter out islands and convert lake polygons to interior points
 vermilion_rainy_pts <- vermilion_rainy_sf %>%
