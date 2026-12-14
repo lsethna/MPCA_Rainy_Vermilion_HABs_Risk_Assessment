@@ -13,7 +13,7 @@ setwd("/Users/lsethna/Documents/GitHub/MPCA_Rainy_Vermilion_HABs_Risk_Assessment
 ## 2. Read in data
 
 wids <- read_excel("raw_data/Vermillion_RainyHW_lake WIDS.xlsx") %>%
-  select(wid,dowknum...5) %>%
+  select(wid,lake_name,dowknum...5) %>%
   rename(dowlknum = dowknum...5)
 dplyr::glimpse(wids)
 
@@ -23,16 +23,34 @@ glimpse(data)
 #get hucs for Rainy+Vermilion
 vermilion_rainy_huc_list <- data %>% filter(!is.na(huc8)) %>% select(huc8) %>% 
   #add zeros to make HUC8 8 digits
-  mutate(huc8 = str_pad(huc8,width=8,side="left",pad="0"),
-         huc8 = as.character(huc8)) %>%
+  mutate(huc8 = str_pad(huc8,width=8,side="left",pad="0")) %>%
   distinct() %>% pull()
 
-# read in Geospatial Commons "hydro features"
-lakes <- sf::read_sf("Geospatial_commons/shp_water_lake_bathymetry/lake_bathymetric_outline.shp") %>%
-  sf::st_transform("epsg:4326") %>%
-  janitor::clean_names() %>% 
-  mutate(dowlknum = as.numeric(dowlknum))
-dplyr::glimpse(lakes)
+# read in MPCA surface water stations
+mpca_stations <- read.csv("raw_data/MPCA_Surfacewater_Stations.csv") %>%
+  #filter to HUC-8s
+  filter(huc8 %in% as.integer(vermilion_rainy_huc_list)) %>%
+  select(station_id, wu_type, first_sampling_year,latest_sampling_year, wid, huc8, longitude, latitude) %>%
+  mutate(mpca_sampling_years = paste(first_sampling_year,latest_sampling_year,sep="-"),
+         mpca_n_sampling_years = (latest_sampling_year - first_sampling_year)+1) %>%
+  select(-c(first_sampling_year,latest_sampling_year))
+glimpse(mpca_stations)
+length(unique(mpca_stations$wid)) #886 unique WIDs
+length(unique(mpca_stations$wid[which(mpca_stations$wu_type=="Lake")])) #680 unique lake WIDs
+
+## 3. Filter hydro features to wids
+vermilion_rainy_features <- wids %>% left_join(data) %>% left_join(mpca_stations)
+glimpse(vermilion_rainy_features)
+unique(vermilion_rainy_features$huc8)
+length(unique(vermilion_rainy_features$wid))
+#export
+write.csv(vermilion_rainy_features,"summarized datasets/vermilion_rainy_features.csv")
+
+#which WIDs don't match dows?
+wid_dow_match <- vermilion_rainy_features %>%
+  mutate(wid = gsub("-","",wid),
+         wid_dow_match = wid==dowlknum) %>%
+  filter(wid_dow_match==F)
 
 # read in and filter HUC-8s
 huc8 <- sf::read_sf("Geospatial_commons/HUC8_CONUS/HUC8_US.shp") %>% 
@@ -42,32 +60,9 @@ length(unique(huc8$HUC8))
 
 vermilion_rainy_huc8 <- huc8 %>% filter(HUC8 %in% vermilion_rainy_huc_list)
 
-## 3. Filter hydro features to wids
-vermilion_rainy_features <- wids %>% left_join(data) %>% left_join(lakes)
-glimpse(vermilion_rainy_features)
-unique(vermilion_rainy_features$huc8)
-length(unique(vermilion_rainy_features$wid))
-#covert back to sf object
-vermilion_rainy_sf <- vermilion_rainy_features %>%
-  st_as_sf() %>%
-  filter(!st_is_empty(geometry))
-glimpse(vermilion_rainy_sf)
-length(unique(vermilion_rainy_sf$wid))
-
-# filter out islands and convert lake polygons to interior points
-vermilion_rainy_pts <- vermilion_rainy_sf %>%
-  filter(island == "N" | is.na(island)) %>%
-  st_point_on_surface()
-
 # plot as points (use 'color' instead of 'fill' for standard point shapes)
 ggplot() +
   geom_sf(data = vermilion_rainy_huc8, fill = "gray96", color = "gray40", linewidth = 0.4) +
-  geom_sf(
-    data = vermilion_rainy_pts,
-    aes(color = in_equis_lake_browser),
-    size = 2,
-    alpha = 0.85
-  ) +
   geom_sf_label(
     data = vermilion_rainy_huc8,
     aes(label = HUC8),
@@ -76,6 +71,7 @@ ggplot() +
     fill = alpha("white", 0.85),
     label.size = 0.25
   ) +
+  geom_point(data=vermilion_rainy_features,aes(y=latitude,x=longitude,color=in_equis_lake_browser)) +
   theme_classic() +
   theme(
     axis.line = element_blank(),
