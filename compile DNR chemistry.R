@@ -88,6 +88,8 @@ dnr_all <- dnr_all %>% mutate(analyte = case_when(analyte == "ph" ~ "pH",
                                                   analyte == "cond" ~ "conductivity",
                                                   T ~ analyte))
 
+length(unique(dnr_all$analyte))
+
 write.csv(dnr_all, file="summarized datasets/compiled_DNR_chemistry_1964_2025.csv")
 
 ## 4. create master list of  wids, number of observations, year, and lake name within source
