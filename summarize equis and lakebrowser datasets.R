@@ -68,7 +68,7 @@ length(unique(equis_lakebrowser_summary$wid))
 
 write.csv(equis_lakebrowser_summary,file="summarized datasets/equis_lakebrowser_summary.csv")
 
-## 6. Filter to analytes common in DNR and lake browser?
+## 6. Filter to analytes common in EQuIS and lake browser?
 #table of analytes and their count
 equis_analytes <- equis_v2 %>% group_by(analyte) %>% summarize(n=n()) %>%
   #keep only anaytes with more than 1 observation
@@ -77,7 +77,7 @@ equis_analytes <- equis_v2 %>% group_by(analyte) %>% summarize(n=n()) %>%
   arrange(n,desc=T)
 equis_analytes$analyte
 
-unique(dnr$analyte)
+which(equis_analytes$analyte %in% unique(lakebrowser_v2$Field))
 
 equis_v3 <- equis_v2 %>%
   filter(str_detect(analyte, "pH|alkalinity|conduct|chlorphyll|ammoni|
