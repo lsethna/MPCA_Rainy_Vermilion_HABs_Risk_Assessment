@@ -63,6 +63,7 @@ equis_lakebrowser_summary <- equis_wids %>% full_join(lakebrowser_wids) %>%
                                            is.na(equis_year_range) & !is.na(lakebrowser_year_range) ~ "LakeBrowser",
                                            !is.na(equis_year_range) & !is.na(lakebrowser_year_range) ~ "both",
                                            T ~ NA))
+glimpse(equis_lakebrowser_summary)
 equis_lakebrowser_summary %>% group_by(in_equis_lake_browser) %>% summarize(n=n())
 length(unique(equis_lakebrowser_summary$wid))
 
