@@ -71,24 +71,52 @@ write.csv(equis_lakebrowser_summary,file="summarized datasets/equis_lakebrowser_
 
 ## 6. Filter to analytes common in EQuIS and lake browser?
 #table of analytes and their count
-equis_analytes <- equis_v2 %>% group_by(analyte) %>% summarize(n=n()) %>%
+equis_analytes <- equis_v2 %>% group_by(analyte) %>% 
+  summarize(n=n()) %>%
   #keep only anaytes with more than 1 observation
   filter(n>1) %>%
   #order by nobs
-  arrange(n,desc=T)
+  arrange(desc(n))
 equis_analytes$analyte
 
 which(equis_analytes$analyte %in% unique(lakebrowser_v2$Field))
 
-equis_v3 <- equis_v2 %>%
-  filter(str_detect(analyte, "pH|alkalinity|conduct|chlorphyll|ammoni|
-                    phosphorus|nitrogen|carbon|silic|calcium|magnesium|
-                    solids|oxygen|transparency"))
-unique(equis_v3$analyte)
+equis_nutrients <- equis_analytes %>% 
+  filter(str_detect(analyte, "temperature|ammoni|phosphorus|nitrogen|carbon|silic")) %>%
+  #take top 5 nutrients + temperature
+  head(6) %>%
+  pull(analyte)
 
+#get equis nutrients metadata
+equis_nutrients_meta <- equis_v2 %>% filter(analyte %in% equis_nutrients) %>%
+  select(analyte,unit) %>% distinct()
 
+#distribution of depths?
+hist(equis_v2$depth_m)
+#most measurements are <2 m, keep those and say everything is at surface?
 
+#get equis nutrients into dataframe
+equis_nutrients_df <- equis_v2 %>% filter(analyte %in% equis_nutrients, depth_m < 2) %>%
+  pivot_wider(names_from=analyte, values_from=result, values_fn=mean) %>%
+  #clean names
+  janitor::clean_names() %>%
+  #clarify units
+  mutate(inorganic_nitrogen_nitrate_and_nitrite = case_when(unit == "ug/L" ~ inorganic_nitrogen_nitrate_and_nitrite * 1000,
+                                                            T ~ inorganic_nitrogen_nitrate_and_nitrite)
+         ) %>%
+  #keep same date range as LakeBrowser
+  filter(date >= as.Date("2017-01-01")) %>% 
+  #remove excess columns
+  select(-c(loc_name,depth_m,unit))
 
+## 6. Merge LakeBrowser and EQuIS nutrients together
+#'v50%' is variable result
+lakebrowser_equis_data <- lakebrowser_v2 %>% select(-c(unmlknum,PolyAcres)) %>%
+  pivot_wider(names_from=Field,values_from=`v50%`,values_fn=mean) %>%
+  janitor::clean_names() %>%
+  full_join(equis_nutrients_df)
+glimpse(lakebrowser_equis_data)
 
+write.csv(lakebrowser_equis_data,file="summarized datasets/lakebrowser_equisnutrients_data.csv")
 
 
