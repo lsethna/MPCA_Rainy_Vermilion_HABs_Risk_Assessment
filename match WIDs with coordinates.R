@@ -88,6 +88,7 @@ dplyr::glimpse(huc8)
 length(unique(huc8$HUC8))
 
 vermilion_rainy_huc8 <- huc8 %>% filter(HUC8 %in% vermilion_rainy_huc_list)
+sf::write_sf(vermilion_rainy_huc8,"summarized datasets/vermilion_rainy_huc8.shp")
 
 #read in and filter lake depth, area, watershed area
 lake_geom <- read.csv("Geospatial_commons/Lake_Basin_Morphology/Lake_Basin_Morphology.csv") %>%
