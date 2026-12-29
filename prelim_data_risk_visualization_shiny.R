@@ -5,7 +5,7 @@
 
 rm(list=ls())
 #install librarian package first if not installed
-librarian::shelf(shiny,tidyverse,lubridate,leaflet,plotly,DT,bslib)
+librarian::shelf(shiny,tidyverse,sf,janitor,lubridate,leaflet,plotly,DT,bslib)
 
 getwd()
 setwd("/Users/lsethna/Documents/GitHub/MPCA_Rainy_Vermilion_HABs_Risk_Assessment")
@@ -15,21 +15,26 @@ setwd("/Users/lsethna/Documents/GitHub/MPCA_Rainy_Vermilion_HABs_Risk_Assessment
 # ==============================================================================
 
 features <- read_csv("summarized datasets/vermilion_rainy_features.csv", show_col_types = FALSE) %>%
-  select(-any_of("Unnamed: 0")) %>%
+  select(-any_of(c("Unnamed: 0", "...1"))) %>%
   mutate(
     dow_prefix = str_pad(as.character(dowlknum), width = 8, pad = "0") %>% str_sub(1, 6),
     in_equis_lake_browser = replace_na(in_equis_lake_browser, "Features Only")
   )
 
+huc8_sf <- st_read("summarized datasets/vermilion_rainy_huc8.shp", quiet = TRUE) %>%
+  st_transform(crs = 4326) %>%      # Required for Leaflet
+  st_zm(drop = TRUE, what = "ZM") %>%  # Drops Z/M dimensions if present
+  janitor::clean_names() #changes all columns to lowercase
+
 nlcd <- read_csv("summarized datasets/NLCD_simplified_2016-2024_rainy_vermilion.csv", show_col_types = FALSE) %>%
-  select(-any_of("Unnamed: 0"))
+  select(-any_of(c("Unnamed: 0", "...1")))
 
 nlcd_latest <- nlcd %>%
   filter(year == max(year, na.rm = TRUE)) %>%
   select(wid, total_acres, ends_with("_pct"))
 
 dnr_chem <- read_csv("summarized datasets/compiled_DNR_chemistry_1964_2025.csv", show_col_types = FALSE) %>%
-  select(-any_of("Unnamed: 0")) %>%
+  select(-any_of(c("Unnamed: 0", "...1"))) %>%
   mutate(dow_prefix = str_pad(as.character(dowid), width = 6, pad = "0"))
 
 dnr_wide <- dnr_chem %>%
@@ -37,14 +42,14 @@ dnr_wide <- dnr_chem %>%
   summarise(median_val = median(result, na.rm = TRUE), .groups = "drop") %>%
   pivot_wider(names_from = analyte, values_from = median_val, names_prefix = "dnr_")
 
-# Static base table (features + latest NLCD + DNR chemistry)
+# Static base table (updated features + latest NLCD + DNR chemistry)
 base_master <- features %>%
   left_join(nlcd_latest, by = "wid") %>%
   left_join(dnr_wide, by = "dow_prefix")
 
 # Raw time-series table from LakeBrowser / EQuIS
 raw_wq <- read_csv("summarized datasets/lakebrowser_equisnutrients_data.csv", show_col_types = FALSE) %>%
-  select(-any_of("Unnamed: 0")) %>%
+  select(-any_of(c("Unnamed: 0", "...1"))) %>%
   filter(!is.na(wid)) %>%
   mutate(
     date = as.Date(date),
@@ -53,17 +58,34 @@ raw_wq <- read_csv("summarized datasets/lakebrowser_equisnutrients_data.csv", sh
     is_summer = month %in% 6:9
   )
 
-# Variable choices for X, Y, and Color dropdowns
+# Automatically detect numeric morphometric columns from vermilion_rainy_features_2.csv
+exclude_feature_cols <- c(
+  "dowlknum", "huc8", "latitude", "longitude", "n_stations",
+  "equis_n_years", "equis_n_analytes", "equis_n_obs",
+  "lakebrowser_n_years", "lakebrowser_n_analytes", "lakebrowser_n_obs",
+  "mpca_n_sampling_years"
+)
+
+morph_cols <- features %>%
+  select(where(is.numeric)) %>%
+  select(-any_of(exclude_feature_cols)) %>%
+  names()
+
 wq_summary_cols <- c(
   "chla_median", "chla_p90", "cdom_median", "clarity_median",
   "tp_median", "temp_median", "tkn_median", "no3_median", "doc_median"
 )
 
-static_cols <- base_master %>%
+nlcd_dnr_cols <- base_master %>%
   select(total_acres, ends_with("_pct"), starts_with("dnr_")) %>%
   names()
 
-all_axis_choices <- c(wq_summary_cols, static_cols)
+# Grouped choices make the dropdowns easier to navigate
+all_axis_choices <- list(
+  "Water Quality (EQuIS / LakeBrowser)" = wq_summary_cols,
+  "Lake Morphometry"                    = morph_cols,
+  "Watershed & DNR Chemistry"           = nlcd_dnr_cols
+)
 
 # ==============================================================================
 # 2. UI
@@ -90,14 +112,19 @@ ui <- page_navbar(
         ),
         helpText("Note: Only lakes with valid latitude/longitude appear on the map.")
       ),
-      card(
-        full_screen = TRUE,
-        card_header("Watershed Locations by Dataset Availability"),
-        leafletOutput("wid_map", height = "500px")
-      ),
-      card(
-        card_header("Selected Dataset Summary"),
-        DTOutput("summary_table")
+      # Side-by-side columns (7/12 map, 5/12 summary table; use c(6, 6) for 50/50)
+      layout_columns(
+        col_widths = c(7, 5),
+        card(
+          full_screen = TRUE,
+          card_header("Watershed Locations by Dataset Availability"),
+          leafletOutput("wid_map", height = "600px")
+        ),
+        card(
+          full_screen = TRUE,
+          card_header("Selected Dataset Summary"),
+          DTOutput("summary_table")
+        )
       )
     )
   ),
@@ -113,24 +140,40 @@ ui <- page_navbar(
           choices = c("All Seasons" = "all", "Summer (Jun–Sep)" = "summer"),
           selected = "summer"
         ),
-        selectInput("x_var", "X-Axis Variable:", choices = all_axis_choices, selected = "tp_median"),
-        selectInput("y_var", "Y-Axis Variable:", choices = all_axis_choices, selected = "temp_median"),
-        selectInput("color_var", "Color By:", choices = all_axis_choices, selected = "chla_median"),
+        selectInput(
+          "x_var", "X-Axis Variable:",
+          choices = all_axis_choices,
+          selected = "tp_median"
+        ),
+        selectInput(
+          "y_var", "Y-Axis Variable:",
+          choices = all_axis_choices,
+          selected = "temp_median"
+        ),
+        selectInput(
+          "color_var", "Color By:",
+          choices = all_axis_choices,
+          selected = "chla_median"
+        ),
         checkboxInput("log_x", "Log10 scale X-axis", value = TRUE),
         checkboxInput("log_y", "Log10 scale Y-axis", value = FALSE),
         checkboxInput("log_color", "Log10 scale Color", value = TRUE),
         hr(),
-        helpText("Click any lake point on the scatter plot to view its raw time series below.")
+        helpText("Click any lake point on the scatter plot to view its raw time series on the right.")
       ),
-      card(
-        full_screen = TRUE,
-        card_header("Interactive Risk Scatter Plot (1 dot = 1 unique lake)"),
-        plotlyOutput("risk_plot", height = "480px")
-      ),
-      card(
-        full_screen = TRUE,
-        card_header(textOutput("ts_header")),
-        plotlyOutput("lake_timeseries", height = "380px")
+      # Side-by-side columns (6/12 risk scatter, 6/12 time series drill-down)
+      layout_columns(
+        col_widths = c(6, 6),
+        card(
+          full_screen = TRUE,
+          card_header("Interactive Risk Scatter Plot (1 dot = 1 unique lake)"),
+          plotlyOutput("risk_plot", height = "580px")
+        ),
+        card(
+          full_screen = TRUE,
+          card_header(textOutput("ts_header")),
+          plotlyOutput("lake_timeseries", height = "580px")
+        )
       )
     )
   )
@@ -157,14 +200,38 @@ server <- function(input, output, session) {
     d <- filtered_map_data()
     pal <- colorFactor(palette = "Set1", domain = unique(features$in_equis_lake_browser))
     
+    # Filter HUC8 polygons if the user selected a specific HUC8
+    huc_plot <- huc8_sf
+    if (input$huc8_filter != "All") {
+      # Note: change 'huc8' below to match your shapefile's HUC8 column name
+      huc_plot <- huc8_sf %>% filter(huc8 == input$huc8_filter)
+    }
+    
     leaflet(d) %>%
-      addProviderTiles(providers$CartoDB.Positron) %>%
+      # Option A: Free Esri muted gray basemap (no API key required)
+      addProviderTiles(providers$Esri.WorldGrayCanvas) %>%
+      # Option B: CARTO Positron with your API key (uncomment to use instead)
+      # addTiles(
+      #   urlTemplate = paste0(
+      #     "https://basemaps.cartocdn.com/rastertiles/light_all/{z}/{x}/{y}.png?key=",
+      #     Sys.getenv("CARTO_MAPS_API_KEY")
+      #   ),
+      #   attribution = "&copy; OpenStreetMap contributors &copy; CARTO"
+      # ) %>%
+      addPolygons(
+        data = huc_plot,
+        fillColor = "transparent",
+        color = "#2c3e50",
+        weight = 2,
+        opacity = 0.8,
+        label = ~paste("HUC8:", huc8) # adjust column name if needed
+      ) %>%
       addCircleMarkers(
         lng = ~longitude,
         lat = ~latitude,
         radius = 5,
         color = ~pal(in_equis_lake_browser),
-        fillOpacity = 0.8,
+        fillOpacity = 0.85,
         stroke = FALSE,
         popup = ~paste0(
           "<b>", coalesce(lake_name, "Unnamed Lake"), "</b><br/>",
@@ -181,8 +248,11 @@ server <- function(input, output, session) {
   
   output$summary_table <- renderDT({
     filtered_map_data() %>%
-      select(wid, lake_name, dowlknum, huc8, in_equis_lake_browser,
-             equis_year_range, equis_n_obs, lakebrowser_year_range, lakebrowser_n_obs) %>%
+      select(any_of(c(
+        "wid", "lake_name", "dowlknum", "huc8", "in_equis_lake_browser",
+        morph_cols,
+        "equis_year_range", "equis_n_obs", "lakebrowser_year_range", "lakebrowser_n_obs"
+      ))) %>%
       datatable(options = list(pageLength = 5, scrollX = TRUE), rownames = FALSE)
   })
   
@@ -227,7 +297,7 @@ server <- function(input, output, session) {
         x = .data[[input$x_var]],
         y = .data[[input$y_var]],
         color = .data[[input$color_var]],
-        key = wid,  # Passed to plotly_click
+        key = wid,
         text = paste0(
           "Lake: ", coalesce(lake_name, "Unnamed"), "\n",
           "WID: ", wid, "\n",
@@ -248,10 +318,23 @@ server <- function(input, output, session) {
     if (input$log_x) p <- p + scale_x_log10()
     if (input$log_y) p <- p + scale_y_log10()
     
-    if (input$log_color) {
-      p <- p + scale_color_viridis_c(option = "plasma", trans = "log10", na.value = "grey75")
+    # Use light-to-dark green for Chl-a; plasma viridis for other variables
+    is_chla <- grepl("chla", input$color_var, ignore.case = TRUE)
+    trans_type <- if (input$log_color) "log10" else "identity"
+    
+    if (is_chla) {
+      p <- p + scale_color_gradient(
+        low = "#c7e9c0",
+        high = "#00441b",
+        trans = trans_type,
+        na.value = "grey75"
+      )
     } else {
-      p <- p + scale_color_viridis_c(option = "plasma", na.value = "grey75")
+      p <- p + scale_color_viridis_c(
+        option = "plasma",
+        trans = trans_type,
+        na.value = "grey75"
+      )
     }
     
     ggplotly(p, tooltip = "text", source = "risk_scatter") %>%
@@ -268,7 +351,7 @@ server <- function(input, output, session) {
   output$ts_header <- renderText({
     wid_sel <- selected_wid()
     if (is.null(wid_sel)) {
-      "Lake Time Series (Click a point above to inspect)"
+      "Lake Time Series"
     } else {
       nm <- base_master %>% filter(wid == wid_sel) %>% pull(lake_name) %>% first()
       paste0("Time Series: ", coalesce(nm, "Unnamed Lake"), " (", wid_sel, ")")
@@ -277,7 +360,7 @@ server <- function(input, output, session) {
   
   output$lake_timeseries <- renderPlotly({
     wid_sel <- selected_wid()
-    validate(need(!is.null(wid_sel), "Click any lake dot in the Risk Scatter Plot above to load its time series."))
+    validate(need(!is.null(wid_sel), "Click any lake dot in the Risk Scatter Plot to load its time series."))
     
     ts_df <- raw_wq %>%
       filter(wid == wid_sel) %>%
