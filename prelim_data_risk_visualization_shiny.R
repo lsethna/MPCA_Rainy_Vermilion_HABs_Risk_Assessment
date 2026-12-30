@@ -1,14 +1,13 @@
 ## Create Rainy-Vermilion Shiny app for data exploration and risk assessment visualizations ##
 ## script author : Lienne Sethna ##
 
-## 1. housekeeping
-
+#housekeeping
 rm(list=ls())
+
+setwd("/Users/lsethna/Documents/GitHub/MPCA_Rainy_Vermilion_HABs_Risk_Assessment")
+
 #install librarian package first if not installed
 librarian::shelf(shiny,tidyverse,sf,janitor,lubridate,leaflet,plotly,DT,bslib)
-
-getwd()
-setwd("/Users/lsethna/Documents/GitHub/MPCA_Rainy_Vermilion_HABs_Risk_Assessment")
 
 # ==============================================================================
 # 1. LOAD & PREPARE DATA
@@ -58,7 +57,7 @@ raw_wq <- read_csv("summarized datasets/lakebrowser_equisnutrients_data.csv", sh
     is_summer = month %in% 6:9
   )
 
-# Automatically detect numeric morphometric columns from vermilion_rainy_features_2.csv
+# Automatically detect numeric morphometric columns from vermilion_rainy_features.csv
 exclude_feature_cols <- c(
   "dowlknum", "huc8", "latitude", "longitude", "n_stations",
   "equis_n_years", "equis_n_analytes", "equis_n_obs",
@@ -84,8 +83,24 @@ nlcd_dnr_cols <- base_master %>%
 all_axis_choices <- list(
   "Water Quality (EQuIS / LakeBrowser)" = wq_summary_cols,
   "Lake Morphometry"                    = morph_cols,
-  "Watershed & DNR Chemistry"           = nlcd_dnr_cols
+  "Land cover & DNR Chemistry"          = nlcd_dnr_cols
 )
+
+##save datasets as .rds files to improve app performance online
+saveRDS(features, "summarized datasets/features.rds")
+saveRDS(huc8_sf, "summarized datasets/huc8_sf.rds")
+saveRDS(base_master, "summarized datasets/base_master.rds")
+saveRDS(raw_wq, "summarized datasets/raw_wq.rds")
+
+#simplify HUC8 polygons for easier loading
+huc8_sf_simple <- huc8_sf %>% st_simplify(dTolerance = 100)  # 100m tolerance; visually identical at watershed scale
+saveRDS(huc8_sf_simple, "summarized datasets/huc8_sf_simple.rds")
+
+#then load them for the app:
+readRDS(features, "summarized datasets/features.rds")
+readRDS(base_master, "summarized datasets/base_master.rds")
+readRDS(raw_wq, "summarized datasets/raw_wq.rds")
+readRDS(huc8_sf_simple, "summarized datasets/huc8_sf_simple.rds")
 
 # ==============================================================================
 # 2. UI
@@ -117,12 +132,12 @@ ui <- page_navbar(
         col_widths = c(7, 5),
         card(
           full_screen = TRUE,
-          card_header("Watershed Locations by Dataset Availability"),
+          card_header("Watershed locations by dataset availability"),
           leafletOutput("wid_map", height = "600px")
         ),
         card(
           full_screen = TRUE,
-          card_header("Selected Dataset Summary"),
+          card_header("Selected dataset summary"),
           DTOutput("summary_table")
         )
       )
@@ -136,22 +151,22 @@ ui <- page_navbar(
       sidebar = sidebar(
         title = "Plot Controls",
         radioButtons(
-          "season_filter", "Summary Window:",
-          choices = c("All Seasons" = "all", "Summer (Jun–Sep)" = "summer"),
+          "season_filter", "Summary window:",
+          choices = c("All seasons" = "all", "Summer (Jun–Sep)" = "summer"),
           selected = "summer"
         ),
         selectInput(
-          "x_var", "X-Axis Variable:",
+          "x_var", "X-axis variable:",
           choices = all_axis_choices,
           selected = "tp_median"
         ),
         selectInput(
-          "y_var", "Y-Axis Variable:",
+          "y_var", "Y-axis variable:",
           choices = all_axis_choices,
           selected = "temp_median"
         ),
         selectInput(
-          "color_var", "Color By:",
+          "color_var", "Color by:",
           choices = all_axis_choices,
           selected = "chla_median"
         ),
@@ -166,7 +181,7 @@ ui <- page_navbar(
         col_widths = c(6, 6),
         card(
           full_screen = TRUE,
-          card_header("Interactive Risk Scatter Plot (1 dot = 1 unique lake)"),
+          card_header("Interactive risk scatter plot (each point is 1 unique lake)"),
           plotlyOutput("risk_plot", height = "580px")
         ),
         card(
@@ -271,7 +286,7 @@ server <- function(input, output, session) {
         chla_p90       = quantile(chla, 0.90, na.rm = TRUE),
         cdom_median    = median(cdom, na.rm = TRUE),
         clarity_median = median(clarity, na.rm = TRUE),
-        tp_median      = median(phosphorus, na.rm = TRUE),
+        phos_median    = median(phosphorus, na.rm = TRUE),
         temp_median    = median(temperature_water, na.rm = TRUE),
         tkn_median     = median(kjeldahl_nitrogen, na.rm = TRUE),
         no3_median     = median(inorganic_nitrogen_nitrate_and_nitrite, na.rm = TRUE),
